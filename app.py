@@ -1,56 +1,54 @@
 from flask import Flask, request, jsonify, render_template
 import tensorflow as tf
-from tensorflow.keras.preprocessing.image import img_to_array
+from tensorflow.keras.preprocessing import image
 import numpy as np
-from PIL import Image
 import os
 
 app = Flask(__name__)
 
-# Load your model (make sure the .h5 file is in the same folder as app.py)
-model = tf.keras.models.load_model('face_emotionModel.h5')
+# Load your trained model (make sure the file is in the same folder)
+MODEL_PATH = 'face_emotionModel.h5'
+model = tf.keras.models.load_model(MODEL_PATH)
 
-# Emotion labels
-emotion_labels = ["Angry", "Disgust", "Afraid", "Happy", "Sad", "Surprise", "Neutral"]
+# Emotion labels (same order as your model's output)
+emotion_labels = ['Angry', 'Disgust', 'Afraid', 'Happy', 'Sad', 'Surprise', 'Neutral']
 
-@app.route('/')
+@app.route('/', methods=['GET', 'POST'])
 def index():
-    return render_template('index.html')  # Your frontend page
+    if request.method == 'POST':
+        if 'file' not in request.files:
+            return jsonify({'error': 'No file uploaded'}), 400
 
-@app.route('/', methods=['POST'])
-def predict_emotion():
-    if 'image' not in request.files:
-        return jsonify({"Error": "No image uploaded"}), 400
+        file = request.files['file']
+        if file.filename == '':
+            return jsonify({'error': 'No file selected'}), 400
 
-    file = request.files['image']
+        # Save uploaded file temporarily
+        upload_path = os.path.join('uploads', file.filename)
+        os.makedirs('uploads', exist_ok=True)
+        file.save(upload_path)
 
-    # Open the image
-    img = Image.open(file).convert('L')  # convert to grayscale if needed
-    img = img.resize((48, 48))  # resize to model input
-    img_array = img_to_array(img)
-    img_array = img_array.reshape(1, 48, 48, 1)
-    img_array = img_array / 255.0  # normalize
+        # Process image for prediction
+        img = image.load_img(upload_path, target_size=(48, 48), color_mode="grayscale")
+        img_array = image.img_to_array(img)
+        img_array = np.expand_dims(img_array, axis=0) / 255.0
 
-    # Predict emotion
-    prediction = model.predict(img_array)
-    predicted_emotion = emotion_labels[np.argmax(prediction)]
+        # Make prediction
+        predictions = model.predict(img_array)
+        predicted_index = np.argmax(predictions[0])
+        predicted_emotion = emotion_labels[predicted_index]
 
-    # Friendly message mapping
-    messages = {
-        "Sad": "You are sad, why are you sad?",
-        "Happy": "You are happy, what made you happy?",
-        "Angry": "You are angry, what happened?",
-        "Surprise": "You look surprised, what shocked you?",
-        "Neutral": "You seem neutral, how are you feeling?",
-        "Afraid": "You look scared, what are you afraid of?",
-        "Disgust": "You look disgusted, what’s bothering you?"
-    }
+        # Return message instead of just JSON
+        response_message = f"You are {predicted_emotion.lower()}, why are you {predicted_emotion.lower()}?"
+        
+        # Optionally, delete uploaded file to save space
+        os.remove(upload_path)
 
-    # Get message or fallback
-    message = messages.get(predicted_emotion, f"You seem {predicted_emotion.lower()}.")
+        return jsonify({'message': response_message})
 
-    return jsonify({"Message": message})
+    return render_template('index.html')  # Your HTML frontend
 
 if __name__ == '__main__':
-    # Run Flask app
-    app.run(debug=False)
+    # Set debug=False for deployment
+    app.run(debug=False, host='0.0.0.0', 
+    port=int(os.environ.get('PORT', 5000)))
